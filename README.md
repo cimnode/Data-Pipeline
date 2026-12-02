@@ -1,42 +1,41 @@
 # Data-Pipeline
 
-Data pipeline is meant to receive data from any source. Modify the data at a series of nodes. And pass the data to some external source. An open and modular framework for ETL.  
+An open, modular, zero-dependency ETL framework for Linux driven by `systemd` `.path` units and POSIX shell scripts. Data arrives in a node's `inbox/`, is atomically claimed and transformed in-place by an executable, and is routed either to the next node or to a `debug/` directory on failure.
 
-Pipeline nodes directory are monitored by systemd path and service unit files. The included example shows a basic configuration. Any method can be used to place the file in the initial pipeline. Some routines will be provided. 
+## Directory Layout
 
-Place a directory monitored by systemd. Runner the scripts specified on the data, and move to another directory. Can be executed as a pipeline.  See runner.sh for more details on how executables run.
+Each node under `/opt/pipeline/<node>` isolates incoming, active, and failed files into separate subdirectories so `systemd`'s `DirectoryNotEmpty=` trigger never loops on working directories:
 
-Create the directory structure expected by the routines.
-/opt/pipeline  
-  - bin/ contains all executables
+```text
+/opt/pipeline/
+├── bin/
+│   └── runner.sh
+├── 00001/
+│   ├── inbox/   # Watched by pipeline-00001.path (DirectoryNotEmpty=)
+│   ├── proc/    # Files actively being processed
+│   └── debug/   # Dead-letter directory for failed files
+└── 00002/
+    ├── inbox/
+    ├── proc/
+    └── debug/
+```
 
-Numbered directories with pipeline root will be the nodes that data is passed through. Within this directory will be a debug and pipeline directory. While a file is being processed it moves to 'proc' subdirectory. If the routine fails data file moves to debug directory.
-  
-Example directories:
-/opt/pipeline/00001  
-/opt/pipeline/00001/debug/  
-/opt/pipeline/00001/proc/  
+## Key Design Guarantees
 
+* **Zero Dropped Events (`DirectoryNotEmpty=` + `Type=oneshot`):** Using `DirectoryNotEmpty=` on `inbox/` paired with a `Type=oneshot` service ensures that if new files arrive while `runner.sh` is running, `systemd` immediately re-triggers the service once the active batch finishes.
+* **Burst Resilience (`TriggerLimitIntervalSec=0`):** Prevents `systemd` from entering a `failed` start-limit state during high-volume file bursts.
+* **Atomic File Claiming & Safe Quoting:** `runner.sh` restricts scans to top-level non-hidden files (`-maxdepth 1 ! -name ".*"`), safely handles spaces or special characters in filenames, and claims files with `mv` before invoking the processor executable.
+* **Partial-Write Protection:** Upstream producers should write data to a hidden temporary file (e.g., `/opt/pipeline/00001/inbox/.payload.tmp`) and atomically `mv` it to `payload.csv` once writing completes. `runner.sh` ignores dotfiles until they are renamed.
+* **Reliable No-Op Executable:** Uses `/bin/true` instead of the shell built-in `:` for pass-through/routing nodes.
 
+## Installation
 
-To do:  
-- create input methods  
-    - HEC (DONE)
-    - generic http  
-    - csv to http
- 
-- modification examples  
-    - add field to csv  
-    - remove value from csv  
-    - route to node based on included value  
-    - extract a value and route to a node  
- 
-- external route   
-    - email  
-    - slack  
-    - UF  
-    - HEC passthrough
-    - DB write  
-
-- documentation
-- friendly configuration
+1. Run the setup script as `root` from the directory containing the repository files:
+   ```bash
+   sudo sh setup.sh
+   ```
+2. Test the pipeline by dropping a file into node `00001`:
+   ```bash
+   touch /opt/pipeline/00001/inbox/test.txt
+   ls -la /opt/pipeline/00002/inbox/
+   ```

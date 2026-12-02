@@ -1,9 +1,10 @@
 [Unit]
-Description=Monitor and move files in directory
+Description=Monitor incoming files in /opt/pipeline/00001/inbox
 
 [Path]
-PathChanged=/opt/pipeline/00001
+DirectoryNotEmpty=/opt/pipeline/00001/inbox
 Unit=pipeline-00001.service
+TriggerLimitIntervalSec=0
 
 [Install]
 WantedBy=multi-user.target
